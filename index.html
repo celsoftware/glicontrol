@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Controle de Glicemia v2</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+body{font-family:Arial,sans-serif;background:#0f172a;color:#fff;margin:0;padding:15px}
+h1{text-align:center;color:#38bdf8}
+.card{background:#1e293b;border-radius:12px;padding:15px;margin-bottom:15px}
+label{display:block;margin:8px 0 4px;font-size:14px}
+input,select,textarea{width:100%;padding:10px;border-radius:8px;border:none;background:#334155;color:#fff;box-sizing:border-box}
+button{width:100%;padding:12px;background:#0284c7;color:#fff;border:none;border-radius:8px;font-size:16px;margin-top:10px;cursor:pointer}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{border-bottom:1px solid #334155;padding:8px;text-align:left}
+.badge{padding:3px 8px;border-radius:20px;font-size:12px}
+.ok{background:#166534}.atencao{background:#854d0e}.alto{background:#991b1b}
+.alerta{background:#7f1d1d;border:1px solid #ef4444;padding:10px;border-radius:8px;margin:10px 0}
+</style>
+</head>
+<body>
+<h1>🩸 Controle de Glicemia v2</h1>
+
+<div id="alertaTopo"></div>
+
+<div class="card">
+<h3>📊 Resumo 7 dias</h3>
+<div id="resumo"></div>
+<canvas id="grafico" height="180"></canvas>
+</div>
+
+<div class="card">
+<h3>Nova Refeição</h3>
+<label>Data e hora</label>
+<input type="datetime-local" id="data">
+<label>Tipo</label>
+<select id="tipo"><option>Café da manhã</option><option>Almoço</option><option>Jantar</option><option>Lanche</option></select>
+<label>Glicemia ANTES (mg/dL)</label>
+<input type="number" id="antes">
+<label>Alimentos consumidos</label>
+<textarea id="alimentos" placeholder="Ex: arroz, feijão, frango"></textarea>
+<label>Carboidratos totais (g)</label>
+<input type="number" id="carbs">
+<label>Glicemia 2H DEPOIS (mg/dL)</label>
+<input type="number" id="depois">
+<label>Exercício feito</label>
+<input type="text" id="exercicio" placeholder="Ex: Caminhada 30min">
+<label>Calorias gastas</label>
+<input type="number" id="calorias">
+<button onclick="salvar()">Salvar Registro</button>
+</div>
+
+<div class="card">
+<h3>Histórico</h3>
+<table>
+<thead><tr><th>Data</th><th>Antes</th><th>Depois</th><th>Variação</th><th>Carbs</th><th>Exercício</th></tr></thead>
+<tbody id="tabela"></tbody>
+</table>
+<button onclick="exportar()" style="background:#166534">Exportar CSV</button>
+<button onclick="limpar()" style="background:#991b1b">Limpar Tudo</button>
+</div>
+
+<script>
+let registros = JSON.parse(localStorage.getItem('glicemia') || '[]');
+let chart;
+document.getElementById('data').valueAsDate = new Date();
+
+function salvar(){
+  let r = {
+    data: document.getElementById('data').value,
+    tipo: document.getElementById('tipo').value,
+    antes: +document.getElementById('antes').value,
+    alimentos: document.getElementById('alimentos').value,
+    carbs: +document.getElementById('carbs').value,
+    depois: +document.getElementById('depois').value,
+    exercicio: document.getElementById('exercicio').value,
+    calorias: +document.getElementById('calorias').value
+  };
+  if(!r.antes) return alert('Preencha a glicemia antes');
+  registros.push(r);
+  localStorage.setItem('glicemia', JSON.stringify(registros));
+  render();
+  if(r.depois > 180) alert('⚠️ ALERTA: Glicemia 2h acima de 180 mg/dL');
+  else alert('Salvo!');
+}
+
+function status(v){
+  if(v < 140) return '<span class="badge ok">OK</span>';
+  if(v < 180) return '<span class="badge atencao">Atenção</span>';
+  return '<span class="badge alto">Alto</span>';
+}
+
+function render(){
+  let tb = document.getElementById('tabela');
+  tb.innerHTML = '';
+  let ultimos7 = registros.filter(r => new Date(r.data) >= new Date(Date.now()-7*24*60*60*1000));
+  let comDepois = ultimos7.filter(r=>r.depois);
+  let mediaAntes = ultimos7.length ? (ultimos7.reduce((a,b)=>a+b.antes,0)/ultimos7.length).toFixed(0) : 0;
+  let mediaDepois = comDepois.length ? (comDepois.reduce((a,b)=>a+b.depois,0)/comDepois.length).toFixed(0) : 0;
+  let mediaVar = comDepois.length ? (comDepois.reduce((a,b)=>a+(b.depois-b.antes),0)/comDepois.length).toFixed(0) : 0;
+  let alertas = comDepois.filter(r=>r.depois>180).length;
+
+  document.getElementById('resumo').innerHTML = `
+    <p><b>Registros 7 dias:</b> ${ultimos7.length} | <b>Média antes:</b> ${mediaAntes} | <b>Média 2h:</b> ${mediaDepois} | <b>Variação média:</b> ${mediaVar} mg/dL</p>
+    <p><b>Alertas >180:</b> ${alertas}</p>`;
+
+  document.getElementById('alertaTopo').innerHTML = alertas > 0 ? 
+    `<div class="alerta">⚠️ Você teve ${alertas} registro(s) acima de 180 mg/dL nos últimos 7 dias. Vale cruzar com carboidrato alto e dia sem exercício.</div>` : '';
+
+  registros.slice().reverse().forEach(r=>{
+    let variacao = r.depois ? (r.depois - r.antes) : 0;
+    tb.innerHTML += `<tr>
+      <td>${r.data.replace('T',' ').slice(0,16)}<br><small>${r.tipo} - ${r.alimentos}</small></td>
+      <td>${r.antes}</td><td>${r.depois||'-'} ${r.depois?status(r.depois):''}</td>
+      <td>${r.depois?(variacao>0?'+':'')+variacao:'-'}</td>
+      <td>${r.carbs}g</td><td>${r.exercicio||'-'} ${r.calorias?r.calorias+' kcal':''}</td></tr>`;
+  });
+
+  if(chart) chart.destroy();
+  chart = new Chart(document.getElementById('grafico'), {
+    type:'line',
+    data:{
+      labels: comDepois.map(r=>r.data.slice(5,16)),
+      datasets:[
+        {label:'Antes', data: comDepois.map(r=>r.antes), borderColor:'#38bdf8', tension:0.3},
+        {label:'2h Depois', data: comDepois.map(r=>r.depois), borderColor:'#f87171', tension:0.3}
+      ]
+    },
+    options:{plugins:{legend:{labels:{color:'#fff'}}}, scales:{x:{ticks:{color:'#94a3b8'}}, y:{ticks:{color:'#94a3b8'}}}}
+  });
+}
+
+function exportar(){
+  let csv = 'Data;Tipo;Antes;Depois;Variacao;Alimentos;Carbs;Exercicio;Calorias\n';
+  registros.forEach(r=>{ csv += `${r.data};${r.tipo};${r.antes};${r.depois};${r.depois-r.antes};${r.alimentos};${r.carbs};${r.exercicio};${r.calorias}\n` });
+  let a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+  a.download = 'glicemia.csv'; a.click();
+}
+function limpar(){ if(confirm('Apagar tudo?')){ registros=[]; localStorage.clear(); render(); } }
+render();
+</script>
+</body>
+</html>
